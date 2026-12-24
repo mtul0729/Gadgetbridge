@@ -74,9 +74,44 @@ public class HuaweiNotificationsManager {
         return "0|" + callSpec.getSourceAppId() + "|" + id + "||0";
     }
 
-    public void onNotification(NotificationSpec notificationSpec) {
+    private NotificationSpec findNotificationInCache(int id) {
+        for (NotificationSpec notificationSpec : notificationSpecCache) {
+            if (notificationSpec.getId() == id) {
+                return notificationSpec;
+            }
+        }
+        return null;
+    }
 
+    private boolean supportsNotificationRemoval() {
+        return support.getDeviceState().supportsNotificationsRepeatedNotify()
+                || support.getDeviceState().supportsNotificationsRemoveSingle();
+    }
+
+    private void sendNotificationRemove(NotificationSpec notificationSpec) {
+        try {
+            SendNotificationRemoveRequest sendNotificationReq = new SendNotificationRemoveRequest(this.support,
+                    SendNotificationRequest.getNotificationType(notificationSpec.getType()), // notificationType
+                    notificationSpec.getSourceAppId(),
+                    getNotificationKey(notificationSpec),
+                    notificationSpec.getId(),
+                    notificationSpec.getChannelId(),
+                    notificationSpec.getCategory());
+            sendNotificationReq.doPerform();
+        } catch (IOException e) {
+            LOG.error("Sending notification remove failed", e);
+        }
+    }
+
+    public void onNotification(NotificationSpec notificationSpec) {
+        // Some Huawei devices treat a repeated notification as an additional entry instead of
+        // replacing the one with the same id.
+        final NotificationSpec previous = findNotificationInCache(notificationSpec.getId());
         addNotificationToCache(notificationSpec);
+
+        if (previous != null && supportsNotificationRemoval()) {
+            sendNotificationRemove(previous);
+        }
 
         SendNotificationRequest sendNotificationReq = new SendNotificationRequest(this.support);
         try {
@@ -88,36 +123,17 @@ public class HuaweiNotificationsManager {
     }
 
     public void onDeleteNotification(int id) {
-        if (!support.getDeviceState().supportsNotificationsRepeatedNotify() && !support.getDeviceState().supportsNotificationsRemoveSingle()) {
+        if (!supportsNotificationRemoval()) {
             LOG.info("Delete notification is not supported");
             return;
         }
-        NotificationSpec notificationSpec = null;
-        Iterator<NotificationSpec> iterator = notificationSpecCache.iterator();
-        while (iterator.hasNext()) {
-            notificationSpec = iterator.next();
-            if (notificationSpec.getId() == id) {
-                iterator.remove();
-                break;
-            }
-        }
+        NotificationSpec notificationSpec = findNotificationInCache(id);
         if (notificationSpec == null) {
             LOG.info("Notification is not found");
             return;
         }
-
-        try {
-            SendNotificationRemoveRequest sendNotificationReq = new SendNotificationRemoveRequest(this.support,
-                    SendNotificationRequest.getNotificationType(notificationSpec.getType()), // notificationType
-                    notificationSpec.getSourceAppId(),
-                    getNotificationKey(notificationSpec),
-                    id,
-                    notificationSpec.getChannelId(),
-                    notificationSpec.getCategory());
-            sendNotificationReq.doPerform();
-        } catch (IOException e) {
-            LOG.error("Sending notification remove failed", e);
-        }
+        notificationSpecCache.remove(notificationSpec);
+        sendNotificationRemove(notificationSpec);
     }
 
     void onReplyResponse(Notifications.NotificationReply.ReplyResponse response) {
