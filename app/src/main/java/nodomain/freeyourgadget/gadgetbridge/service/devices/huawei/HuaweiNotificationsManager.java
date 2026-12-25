@@ -113,13 +113,9 @@ public class HuaweiNotificationsManager {
             sendNotificationRemove(previous);
         }
 
-        SendNotificationRequest sendNotificationReq = new SendNotificationRequest(this.support);
-        try {
-            sendNotificationReq.buildNotificationTLVFromNotificationSpec(notificationSpec);
-            sendNotificationReq.doPerform();
-        } catch (IOException e) {
-            LOG.error("Sending notification failed", e);
-        }
+        support.ensureNotificationAppIcon(notificationSpec.getSourceAppId());
+
+        sendNotification(notificationSpec);
     }
 
     public void onDeleteNotification(int id) {
@@ -134,6 +130,40 @@ public class HuaweiNotificationsManager {
         }
         notificationSpecCache.remove(notificationSpec);
         sendNotificationRemove(notificationSpec);
+    }
+
+    public void onNotificationAppIconUploaded(final String sourceAppId) {
+        if (TextUtils.isEmpty(sourceAppId)) {
+            return;
+        }
+
+        NotificationSpec notificationSpec = null;
+        for (final NotificationSpec candidate : notificationSpecCache) {
+            if (sourceAppId.equals(candidate.getSourceAppId())) {
+                notificationSpec = candidate;
+            }
+        }
+        if (notificationSpec == null) {
+            return;
+        }
+        if (!supportsNotificationRemoval()) {
+            LOG.info("App icon is ready, but this device cannot refresh an existing notification");
+            return;
+        }
+
+        LOG.info("Refreshing notification with uploaded icon for {}", sourceAppId);
+        sendNotificationRemove(notificationSpec);
+        sendNotification(notificationSpec);
+    }
+
+    private void sendNotification(final NotificationSpec notificationSpec) {
+        final SendNotificationRequest sendNotificationReq = new SendNotificationRequest(this.support);
+        try {
+            sendNotificationReq.buildNotificationTLVFromNotificationSpec(notificationSpec);
+            sendNotificationReq.doPerform();
+        } catch (IOException e) {
+            LOG.error("Sending notification failed", e);
+        }
     }
 
     void onReplyResponse(Notifications.NotificationReply.ReplyResponse response) {

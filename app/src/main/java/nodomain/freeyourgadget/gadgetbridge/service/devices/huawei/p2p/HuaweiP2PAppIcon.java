@@ -38,9 +38,13 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.R;
@@ -54,7 +58,11 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
     private final Logger LOG = LoggerFactory.getLogger(HuaweiP2PAppIcon.class);
 
     private final Queue<String> queue = new LinkedList<>();
+    private final Map<String, String> announcedAppInfo = new HashMap<>();
     private String currentPackage;
+    private String currentAppInfoHash;
+    private final Set<Integer> currentUploadedTypes = new HashSet<>();
+    private boolean currentUploadFailed;
 
     public static final String MODULE = "hw.unitedevice.notificationpushapp";
 
@@ -249,6 +257,11 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
             @Override
             public void onUploadComplete() {
                 LOG.info("HuaweiP2PAppIcon upload complete");
+                synchronized (HuaweiP2PAppIcon.this) {
+                    if (isCurrentUpload(appPkgName, appInfoHash)) {
+                        currentUploadedTypes.add(retCode);
+                    }
+                }
                 if (manager.getSupportProvider().getDevice().isBusy()) {
                     manager.getSupportProvider().getDevice().unsetBusyTask();
                     manager.getSupportProvider().getDevice().sendDeviceUpdateIntent(manager.getSupportProvider().getContext());
@@ -259,6 +272,13 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
             @Override
             public void onError(int code) {
                 LOG.info("HuaweiP2PAppIcon upload error");
+                synchronized (HuaweiP2PAppIcon.this) {
+                    if (!isCurrentUpload(appPkgName, appInfoHash)) {
+                        return;
+                    }
+                    currentUploadFailed = true;
+                    announcedAppInfo.remove(appPkgName);
+                }
                 if (manager.getSupportProvider().getDevice().isBusy()) {
                     manager.getSupportProvider().getDevice().unsetBusyTask();
                     manager.getSupportProvider().getDevice().sendDeviceUpdateIntent(manager.getSupportProvider().getContext());
@@ -324,8 +344,21 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
         int retCode = jSONObject.getInt("retCode");
         LOG.debug("HuaweiP2PAppIcon deviceStop appPkgName: {}  retCode: {}", jSONObject.getString("appPkgName"), retCode);
         if (retCode == 10011) {
+            final String completedPackage;
+            final boolean uploaded;
+            synchronized (this) {
+                completedPackage = currentPackage;
+                uploaded = !currentUploadedTypes.isEmpty() && !currentUploadFailed;
+                if (!uploaded && completedPackage != null) {
+                    announcedAppInfo.remove(completedPackage);
+                }
+            }
             resetCurrentPackage();
             processNext();
+            if (uploaded && completedPackage != null) {
+                manager.getSupportProvider().getHuaweiNotificationsManager()
+                        .onNotificationAppIconUploaded(completedPackage);
+            }
         }
     }
 
@@ -369,6 +402,25 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
         processNext();
     }
 
+    public void ensurePackageName(final String packageName) {
+        final PackageInfo packageInfo = getPackageInfo(packageName);
+        if (packageInfo == null) {
+            return;
+        }
+
+        final String versionCode = String.valueOf(PackageInfoCompat.getLongVersionCode(packageInfo));
+        final String appInfoHash = getAppHashInfo(packageName, versionCode);
+        synchronized (this) {
+            if (appInfoHash.equals(announcedAppInfo.get(packageName))
+                    || packageName.equals(currentPackage)
+                    || queue.contains(packageName)) {
+                return;
+            }
+            queue.add(packageName);
+        }
+        processNext();
+    }
+
     private void processNext() {
         LOG.info("HuaweiP2PAppIcon processNext");
         synchronized (this) {
@@ -383,7 +435,14 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
     private void resetCurrentPackage() {
         synchronized (this) {
             currentPackage = null;
+            currentAppInfoHash = null;
+            currentUploadedTypes.clear();
+            currentUploadFailed = false;
         }
+    }
+
+    private boolean isCurrentUpload(final String packageName, final String appInfoHash) {
+        return packageName.equals(currentPackage) && appInfoHash.equals(currentAppInfoHash);
     }
 
     private String getAppHashInfo(final String packageName, final String versionCode) {
@@ -408,6 +467,10 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
 
         try {
             String appInfoHash = getAppHashInfo(packageName, versionCode);
+            synchronized (this) {
+                currentAppInfoHash = appInfoHash;
+                announcedAppInfo.put(packageName, appInfoHash);
+            }
             JSONObject body = new JSONObject();
             body.put("appInfoHash", appInfoHash);
             body.put("appPkgName", packageName);
@@ -416,6 +479,9 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
             sendMsgToDevice(6001, body);
         } catch (UnsupportedEncodingException | JSONException e) {
             LOG.error("HuaweiP2PAppIcon processUpload Exception", e);
+            synchronized (this) {
+                announcedAppInfo.remove(packageName);
+            }
         }
     }
 

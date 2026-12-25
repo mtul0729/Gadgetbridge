@@ -1163,6 +1163,7 @@ public class HuaweiSupportProvider {
                             if (HuaweiP2PAppIcon.getRegisteredInstance(huaweiP2PManager) == null) {
                                 HuaweiP2PAppIcon appIconService = new HuaweiP2PAppIcon(huaweiP2PManager);
                                 appIconService.register();
+                                startUploadNotificationsAppIcons();
                             }
                         }
                         if (getDeviceState().supportsContactsSync()) {
@@ -1612,6 +1613,20 @@ public class HuaweiSupportProvider {
         if (appIconService != null) {
             appIconService.addPackageName(new ArrayList<>(iconsToUpload));
         }
+    }
+
+    public void ensureNotificationAppIcon(final String sourceAppId) {
+        if (TextUtils.isEmpty(sourceAppId) || !getDeviceState().supportsNotificationsAddIconTimestamp()) {
+            return;
+        }
+
+        final HuaweiP2PAppIcon appIconService = HuaweiP2PAppIcon.getRegisteredInstance(this.huaweiP2PManager);
+        if (appIconService == null) {
+            LOG.debug("Notification app icon service is not registered");
+            return;
+        }
+
+        appIconService.ensurePackageName(sourceAppId);
     }
 
     public void onFetchRecordedData(int dataTypes) {

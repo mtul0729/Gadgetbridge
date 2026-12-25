@@ -2,6 +2,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.huawei;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.Assert;
@@ -79,6 +80,69 @@ public class HuaweiNotificationsManagerTest {
             manager.onNotification(notification(42, "cached-key", "cached"));
             manager.onDeleteNotification(99);
 
+            Assert.assertTrue(removals.constructed().isEmpty());
+        }
+    }
+
+    @Test
+    public void notificationReportsSourceAppForIconUpload() {
+        try (MockedConstruction<SendNotificationRequest> ignored =
+                     mockConstruction(SendNotificationRequest.class)) {
+            manager.onNotification(notification(42, "cache-key", "message"));
+
+            verify(support).ensureNotificationAppIcon("com.example.chat");
+        }
+    }
+
+    @Test
+    public void uploadedIconRefreshesLatestNotificationForThatApp() {
+        final List<List<?>> removalArguments = new ArrayList<>();
+
+        try (MockedConstruction<SendNotificationRequest> sends =
+                     mockConstruction(SendNotificationRequest.class);
+             MockedConstruction<SendNotificationRemoveRequest> removals =
+                     mockConstruction(SendNotificationRemoveRequest.class,
+                             (request, context) -> removalArguments.add(context.arguments()))) {
+            manager.onNotification(notification(42, "older-key", "older"));
+            manager.onNotification(notification(43, "latest-key", "latest"));
+
+            manager.onNotificationAppIconUploaded("com.example.chat");
+
+            Assert.assertEquals(3, sends.constructed().size());
+            Assert.assertEquals(1, removals.constructed().size());
+            Assert.assertEquals("latest-key", removalArguments.get(0).get(3));
+        }
+    }
+
+    @Test
+    public void uploadedIconDoesNotRefreshUnknownApp() {
+        try (MockedConstruction<SendNotificationRequest> sends =
+                     mockConstruction(SendNotificationRequest.class);
+             MockedConstruction<SendNotificationRemoveRequest> removals =
+                     mockConstruction(SendNotificationRemoveRequest.class)) {
+            manager.onNotification(notification(42, "cache-key", "message"));
+
+            manager.onNotificationAppIconUploaded("com.example.other");
+
+            Assert.assertEquals(1, sends.constructed().size());
+            Assert.assertTrue(removals.constructed().isEmpty());
+        }
+    }
+
+    @Test
+    public void uploadedIconDoesNotDuplicateNotificationWhenRemovalIsUnsupported() {
+        when(state.supportsNotificationsRemoveSingle()).thenReturn(false);
+        when(state.supportsNotificationsRepeatedNotify()).thenReturn(false);
+
+        try (MockedConstruction<SendNotificationRequest> sends =
+                     mockConstruction(SendNotificationRequest.class);
+             MockedConstruction<SendNotificationRemoveRequest> removals =
+                     mockConstruction(SendNotificationRemoveRequest.class)) {
+            manager.onNotification(notification(42, "cache-key", "message"));
+
+            manager.onNotificationAppIconUploaded("com.example.chat");
+
+            Assert.assertEquals(1, sends.constructed().size());
             Assert.assertTrue(removals.constructed().isEmpty());
         }
     }
