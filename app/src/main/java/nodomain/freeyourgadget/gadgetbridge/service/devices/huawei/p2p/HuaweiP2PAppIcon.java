@@ -173,7 +173,7 @@ public class HuaweiP2PAppIcon extends HuaweiBaseP2PService {
 
         int imageSize = Math.multiplyExact(width, height);
 
-        ByteBuffer data = ByteBuffer.allocate(imageSize * 3 + 8);
+        ByteBuffer data = ByteBuffer.allocate(Math.addExact(Math.multiplyExact(imageSize, 4), 8));
         data.order(ByteOrder.LITTLE_ENDIAN);
         data.putShort((short) 0x2345);
         data.putShort((short) 0x8888);
