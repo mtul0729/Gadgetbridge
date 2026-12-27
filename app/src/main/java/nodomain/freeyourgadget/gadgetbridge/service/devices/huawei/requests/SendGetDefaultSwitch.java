@@ -16,11 +16,15 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests;
 
+import android.content.SharedPreferences;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiConstants;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiPacket;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.DeviceConfig;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiSupportProvider;
@@ -51,5 +55,43 @@ public class SendGetDefaultSwitch extends Request {
     @Override
     protected void processResponse() throws Request.ResponseParseException {
         LOG.debug("handle GetDefaultSwitch");
+        if (!(receivedPacket instanceof DeviceConfig.GetDefaultSwitch.Response)) {
+            throw new ResponseTypeMismatchException(
+                    receivedPacket,
+                    DeviceConfig.GetDefaultSwitch.Response.class
+            );
+        }
+        if (!supportProvider.getDeviceState().supportsTruSleep()) {
+            return;
+        }
+
+        SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(
+                supportProvider.getDevice().getAddress()
+        );
+        boolean deviceDefaultEnabled =
+                ((DeviceConfig.GetDefaultSwitch.Response) receivedPacket).defaultTruSleepEnabled;
+        boolean initialized = initializeTruSleepDefault(
+                prefs,
+                deviceDefaultEnabled
+        );
+        LOG.info(
+                "GetDefaultSwitch: TruSleep default={}, preference {}",
+                deviceDefaultEnabled,
+                initialized ? "initialized" : "preserved"
+        );
+    }
+
+    static boolean initializeTruSleepDefault(
+            SharedPreferences prefs,
+            boolean deviceDefaultEnabled
+    ) {
+        if (prefs.contains(HuaweiConstants.PREF_HUAWEI_TRUSLEEP)) {
+            return false;
+        }
+
+        prefs.edit()
+                .putBoolean(HuaweiConstants.PREF_HUAWEI_TRUSLEEP, deviceDefaultEnabled)
+                .apply();
+        return true;
     }
 }

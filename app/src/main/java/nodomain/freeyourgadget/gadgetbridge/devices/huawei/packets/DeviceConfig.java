@@ -1022,14 +1022,43 @@ public class DeviceConfig {
         }
 
         public static class Response extends HuaweiPacket {
+            public byte[] bitmap;
+            public boolean defaultTruSleepEnabled;
 
             public Response(ParamsProvider paramsProvider) {
                 super(paramsProvider);
             }
 
             @Override
-            public void parseTlv() throws ParseException {
+            public boolean attemptDecrypt() throws ParseException {
+                if (paramsProvider == null || paramsProvider.getSecretKey() == null || tlv == null) {
+                    return false;
+                }
+                if (tlv.contains(0x7C) && tlv.getBoolean(0x7C)) {
+                    try {
+                        payload = tlv.decryptRaw(paramsProvider);
+                        return true;
+                    } catch (HuaweiCrypto.CryptoException e) {
+                        throw new CryptoException("Decrypt exception", e);
+                    }
+                }
+                return false;
+            }
 
+            @Override
+            public void parseTlv() throws ParseException {
+                if (payload == null || payload.length < 2) {
+                    throw new LengthMismatchException("GetDefaultSwitch response is too short");
+                }
+                if (payload[0] != 0x01) {
+                    throw new InvalidPayloadException(
+                            "Unsupported GetDefaultSwitch response type: "
+                                    + payload[0]
+                    );
+                }
+
+                bitmap = Arrays.copyOfRange(payload, 1, payload.length);
+                defaultTruSleepEnabled = (bitmap[bitmap.length - 1] & 0x01) != 0;
             }
         }
     }

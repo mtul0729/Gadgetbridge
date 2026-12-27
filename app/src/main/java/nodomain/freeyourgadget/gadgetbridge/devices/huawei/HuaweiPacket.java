@@ -224,6 +224,12 @@ public class HuaweiPacket {
         }
     }
 
+    public static class InvalidPayloadException extends ParseException {
+        public InvalidPayloadException(String message) {
+            super(message);
+        }
+    }
+
     public static class MissingTagException extends ParseException {
         public MissingTagException(int tag) {
             super("Missing tag: " + Integer.toHexString(tag));

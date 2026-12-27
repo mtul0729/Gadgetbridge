@@ -27,6 +27,13 @@ public abstract class HuaweiSequenceDataParserBase<T> {
         return res;
     }
 
+    protected static float readAsFloat(byte[] data, float def) {
+        if (data == null || data.length != 4) {
+            return def;
+        }
+        return Float.intBitsToFloat((int) readAsLong(data, Float.floatToRawIntBits(def)));
+    }
+
     protected static long readAsLong(byte[] data, long def) {
         if (data == null || data.length == 0 || data.length > 8) {
             return def;

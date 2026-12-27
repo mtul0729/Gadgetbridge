@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests;
 
+import android.content.SharedPreferences;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,7 +40,18 @@ public class SetTruSleepRequest extends Request {
 
     @Override
     protected boolean requestSupported() {
-        return supportProvider.getDeviceState().supportsTruSleep();
+        if (!supportProvider.getDeviceState().supportsTruSleep()) {
+            return false;
+        }
+
+        SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(
+                this.getDevice().getAddress()
+        );
+        return hasTruSleepPreference(prefs);
+    }
+
+    static boolean hasTruSleepPreference(SharedPreferences prefs) {
+        return prefs.contains(HuaweiConstants.PREF_HUAWEI_TRUSLEEP);
     }
 
     @Override
@@ -46,6 +59,7 @@ public class SetTruSleepRequest extends Request {
         boolean truSleepSwitch = GBApplication
                 .getDeviceSpecificSharedPrefs(this.getDevice().getAddress())
                 .getBoolean(HuaweiConstants.PREF_HUAWEI_TRUSLEEP, false);
+        LOG.info("Set TruSleep: enabled={}", truSleepSwitch);
         try {
             return new FitnessData.TruSleep.Request(paramsProvider, truSleepSwitch).serialize();
         } catch (HuaweiPacket.CryptoException e) {

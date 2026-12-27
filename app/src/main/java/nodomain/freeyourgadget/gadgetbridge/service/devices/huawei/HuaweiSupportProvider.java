@@ -1121,7 +1121,8 @@ public class HuaweiSupportProvider {
                 }
                 if (
                         initRequestQueue.get(i - 1) instanceof GetEventAlarmList ||
-                        initRequestQueue.get(i - 1) instanceof GetSmartAlarmList
+                        initRequestQueue.get(i - 1) instanceof GetSmartAlarmList ||
+                        initRequestQueue.get(i - 1) instanceof SendGetDefaultSwitch
                 ) {
                     // NOTE: Some watches fail to properly respond to this, but this should still allow the connection to complete
                     initRequestQueue.get(i - 1).setFinalizeReq(allowFailFinalize);

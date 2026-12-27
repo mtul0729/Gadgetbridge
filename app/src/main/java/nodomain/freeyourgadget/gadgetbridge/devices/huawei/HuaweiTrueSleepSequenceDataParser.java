@@ -60,7 +60,7 @@ public class HuaweiTrueSleepSequenceDataParser extends HuaweiSequenceDataParserB
         public long bedTime = -1;
         public long risingTime = -1;
         public long wakeupTime = -1;
-        public int validData = -1;
+        public float validData = -1;
         public int sleepDataQuality = -1;
         public int deepPart = -1;
         public int snoreFreq = -1;
@@ -167,9 +167,9 @@ public class HuaweiTrueSleepSequenceDataParser extends HuaweiSequenceDataParserB
                     details.wakeupTime = wakeupTime;
                 break;
             case 700013786:
-                long validData = getValueAsLong(dataType, value, -1);
-                if(validData >=0 && validData <= Integer.MAX_VALUE)
-                    details.validData = (int) validData;
+                float validData = readAsFloat(value, -1);
+                if(Float.isFinite(validData))
+                    details.validData = validData;
                 break;
             case 700013254:
                 long sleepDataQuality = getValueAsLong(dataType, value, -1);
@@ -372,7 +372,7 @@ public class HuaweiTrueSleepSequenceDataParser extends HuaweiSequenceDataParserB
         return time;
     }
 
-    public static long getTime(long fallAsleepTime, long bedTime, int validData, boolean supportsBedTime) {
+    public static long getTime(long fallAsleepTime, long bedTime, float validData, boolean supportsBedTime) {
         if (!supportsBedTime || validData == -1) {
             return adjustTimeToMinute(fallAsleepTime);
         }
@@ -387,7 +387,7 @@ public class HuaweiTrueSleepSequenceDataParser extends HuaweiSequenceDataParserB
         List<SleepStage> result = new ArrayList<>();
         ByteBuffer buffer = ByteBuffer.wrap(data);
         buffer.order(ByteOrder.LITTLE_ENDIAN);
-        while (buffer.remaining() >= 4) {
+        while (buffer.remaining() >= 8) {
             int duration = buffer.getInt();
             int status = buffer.get();
             byte[] extra = new byte[3];
