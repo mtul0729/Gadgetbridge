@@ -2609,13 +2609,13 @@ public class HuaweiSupportProvider {
 
             @Override
             public void onUploadProgress(int progress) {
-                HuaweiSupportProvider.this.onUploadProgress(R.string.updatefirmwareoperation_update_in_progress, progress, true);
+                HuaweiSupportProvider.this.onUploadProgress(R.string.uploading, progress, true);
             }
 
             @Override
             public void onUploadComplete() {
                 HuaweiSupportProvider.this.huaweiUploadManager.unsetDeviceBusy();
-                HuaweiSupportProvider.this.onUploadProgress(R.string.updatefirmwareoperation_update_complete, 100, false);
+                HuaweiSupportProvider.this.onUploadProgress(R.string.devicestatus_upload_completed, 100, false);
             }
 
             @Override

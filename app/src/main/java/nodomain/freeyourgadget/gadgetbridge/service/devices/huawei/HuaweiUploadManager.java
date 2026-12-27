@@ -276,7 +276,7 @@ public class HuaweiUploadManager {
         if(fileUploadInfo != null && fileUploadInfo.fileType == FileUpload.Filetype.watchface) {
             device.setBusyTask(R.string.uploading_watchface, support.getContext());
         } else {
-            device.setBusyTask(R.string.updating_firmware, support.getContext());
+            device.setBusyTask(R.string.uploading, support.getContext());
         }
         device.sendDeviceUpdateIntent(support.getContext());
     }
