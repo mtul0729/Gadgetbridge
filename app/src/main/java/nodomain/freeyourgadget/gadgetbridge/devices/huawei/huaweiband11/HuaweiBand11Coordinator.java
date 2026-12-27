@@ -24,6 +24,8 @@ import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiConstants;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiLECoordinator;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
+import nodomain.freeyourgadget.gadgetbridge.service.DeviceSupport;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.huaweiband11.HuaweiBand11Support;
 
 public class HuaweiBand11Coordinator extends HuaweiLECoordinator {
     @Override
@@ -39,5 +41,16 @@ public class HuaweiBand11Coordinator extends HuaweiLECoordinator {
     @Override
     public DeviceKind getDeviceKind(@NonNull GBDevice device) {
         return DeviceKind.FITNESS_BAND;
+    }
+
+    @Override
+    public int getBondingStyle() {
+        return BONDING_STYLE_LAZY;
+    }
+
+    @NonNull
+    @Override
+    public DeviceSupport createDeviceSupport(final GBDevice device) {
+        return new HuaweiBand11Support();
     }
 }
