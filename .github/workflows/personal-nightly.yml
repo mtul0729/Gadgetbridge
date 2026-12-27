@@ -1,0 +1,89 @@
+name: Personal nightly
+
+on:
+  push:
+    branches:
+      - personal
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GRADLE_OPTS: -Dorg.gradle.vfs.watch=true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: false
+
+      - name: Install required Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" --install "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Test and build signed nightly
+        env:
+          NIGHTLY_KEYSTORE_BASE64: ${{ secrets.NIGHTLY_KEYSTORE_BASE64 }}
+          NIGHTLY_STORE_PASSWORD: ${{ secrets.NIGHTLY_STORE_PASSWORD }}
+          NIGHTLY_KEY_ALIAS: ${{ secrets.NIGHTLY_KEY_ALIAS }}
+          NIGHTLY_KEY_PASSWORD: ${{ secrets.NIGHTLY_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for value in NIGHTLY_KEYSTORE_BASE64 NIGHTLY_STORE_PASSWORD NIGHTLY_KEY_ALIAS NIGHTLY_KEY_PASSWORD; do
+            if [ -z "${!value}" ]; then
+              echo "::error::Missing GitHub Actions secret: $value"
+              exit 1
+            fi
+          done
+
+          umask 077
+          signing_dir="$RUNNER_TEMP/nightly-signing"
+          install -d -m 700 "$signing_dir"
+          trap 'rm -rf "$signing_dir"' EXIT
+          keystore="$signing_dir/nightly.keystore"
+          printf '%s' "$NIGHTLY_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          ./gradlew \
+            :app:testMainlineDebugUnitTest \
+            :app:assembleMainlineNightly \
+            "-Dnightly_store_file=$keystore" \
+            "-Dnightly_store_password=$NIGHTLY_STORE_PASSWORD" \
+            "-Dnightly_key_alias=$NIGHTLY_KEY_ALIAS" \
+            "-Dnightly_key_password=$NIGHTLY_KEY_PASSWORD"
+
+          apk="$(find app/build/outputs/apk/mainline/nightly -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk" |
+            grep -Fq "package: name='nodomain.freeyourgadget.gadgetbridge.nightly'"
+
+          certs="$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk")"
+          printf '%s\n' "$certs"
+          printf '%s\n' "$certs" |
+            grep -Fqi 'certificate SHA-256 digest: 837e49dd22764e7f1180b52bc3dad3a26ab9e8bfe61bc25532eea26d1120a399'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gadgetbridge-personal-nightly-${{ github.sha }}
+          path: app/build/outputs/apk/mainline/nightly/*.apk
+          if-no-files-found: error
+          retention-days: 14
