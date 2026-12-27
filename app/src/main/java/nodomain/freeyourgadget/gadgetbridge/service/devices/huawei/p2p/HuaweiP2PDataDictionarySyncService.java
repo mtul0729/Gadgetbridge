@@ -18,6 +18,9 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.p2p;
 
 import androidx.annotation.NonNull;
 
+import android.os.Handler;
+import android.os.Looper;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,10 +51,14 @@ public class HuaweiP2PDataDictionarySyncService extends HuaweiBaseP2PService {
 
     public static final String MODULE = "hw.unitedevice.datadictionarysync";
 
+    static final long REQUEST_TIMEOUT_MS = 10_000L;
+    static final int MAX_REQUEST_ATTEMPTS = 3;
+
     private final AtomicBoolean serviceAvailable = new AtomicBoolean(false);
 
-
-    private List<Integer> classesToSync = null;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Object syncLock = new Object();
+    private SyncSession activeSession = null;
 
     public interface DictionarySyncCallback {
         long onGetLastDataSyncTimestamp(int dictClass);
@@ -61,7 +68,22 @@ public class HuaweiP2PDataDictionarySyncService extends HuaweiBaseP2PService {
         void onComplete(boolean complete);
     }
 
-    private final Map<Integer, DictionarySyncCallback> currentRequests = new HashMap<>();
+    private static class SyncSession {
+        private final DictionarySyncCallback callback;
+        private final List<Integer> classesToSync;
+        private int currentDictClass = -1;
+        private long nextRequestId = 0;
+        private long pendingRequestId = 0;
+        private int requestAttemptsRemaining = 0;
+        private long requestStartTime = 0;
+        private long requestEndTime = 0;
+        private Runnable timeout = null;
+
+        private SyncSession(DictionarySyncCallback callback, List<Integer> classesToSync) {
+            this.callback = callback;
+            this.classesToSync = classesToSync;
+        }
+    }
 
     public HuaweiP2PDataDictionarySyncService(HuaweiP2PManager manager) {
         super(manager);
@@ -135,73 +157,213 @@ public class HuaweiP2PDataDictionarySyncService extends HuaweiBaseP2PService {
             LOG.error("P2PDataDictionarySyncService  startSync callback is null");
             return;
         }
-        classesToSync = dictClasses;
-        if (classesToSync.isEmpty()) {
+        if (dictClasses == null || dictClasses.isEmpty()) {
             callback.onComplete(false);
             return;
         }
-        sendSyncRequest(classesToSync.remove(0), 0, callback);
+
+        final SyncSession session = new SyncSession(callback, new ArrayList<>(dictClasses));
+        boolean alreadyRunning = false;
+        synchronized (syncLock) {
+            if (activeSession != null) {
+                LOG.info("P2PDataDictionarySyncService sync already in progress");
+                alreadyRunning = true;
+            } else {
+                activeSession = session;
+            }
+        }
+        if (alreadyRunning) {
+            callback.onComplete(false);
+            return;
+        }
+        sendNextRequest(session);
     }
 
-    private void sendSyncRequest(int dictClass, long startTime, DictionarySyncCallback callback) {
-
-        LOG.info("P2PDataDictionarySyncService class {}", dictClass);
-        if (callback == null) {
-            LOG.error("P2PDataDictionarySyncService sendSyncRequest callback is null");
+    private void sendNextRequest(SyncSession session) {
+        int dictClass = -1;
+        boolean complete = false;
+        synchronized (syncLock) {
+            if (activeSession != session || session.currentDictClass != -1) {
+                return;
+            }
+            if (session.classesToSync.isEmpty()) {
+                complete = true;
+            } else {
+                dictClass = session.classesToSync.remove(0);
+                session.currentDictClass = dictClass;
+            }
+        }
+        if (complete) {
+            finishSession(session, true);
             return;
+        }
+        prepareSyncRequest(session, dictClass);
+    }
+
+    private void prepareSyncRequest(SyncSession session, int dictClass) {
+        LOG.info("P2PDataDictionarySyncService class {}", dictClass);
+        synchronized (syncLock) {
+            if (activeSession != session || session.currentDictClass != dictClass) {
+                return;
+            }
         }
 
         if (!serviceAvailable.get()) {
             LOG.info("P2PDataDictionarySyncService not available");
-            callback.onComplete(false);
+            finishSession(session, false);
             return;
         }
 
-        if (currentRequests.containsKey(dictClass)) {
-            LOG.info("P2PDataDictionarySyncService current class in progress");
-            callback.onComplete(false);
+        long startTime;
+        try {
+            startTime = session.callback.onGetLastDataSyncTimestamp(dictClass);
+        } catch (RuntimeException e) {
+            LOG.error("P2PDataDictionarySyncService failed to get last sync timestamp", e);
+            finishSession(session, false);
             return;
-        }
-        if (startTime == 0) {
-            startTime = callback.onGetLastDataSyncTimestamp(dictClass);
         }
         if (startTime < 0) {
             LOG.info("P2PDataDictionarySyncService start time is less then 0");
-            callback.onComplete(false);
+            finishSession(session, false);
             return;
         }
 
+        prepareSyncRequest(session, dictClass, startTime);
+    }
+
+    private void prepareSyncRequest(SyncSession session, int dictClass, long startTime) {
         if (startTime > 0) {
             startTime += 1000;
+        }
+        synchronized (syncLock) {
+            if (activeSession != session || session.currentDictClass != dictClass) {
+                return;
+            }
+            session.requestStartTime = startTime;
+            session.requestEndTime = System.currentTimeMillis();
+            session.requestAttemptsRemaining = MAX_REQUEST_ATTEMPTS;
+        }
+        sendSyncRequest(session, dictClass);
+    }
+
+    private void sendSyncRequest(SyncSession session, int dictClass) {
+        final long startTime;
+        final long endTime;
+        synchronized (syncLock) {
+            if (activeSession != session || session.currentDictClass != dictClass ||
+                    session.requestAttemptsRemaining <= 0) {
+                return;
+            }
+            startTime = session.requestStartTime;
+            endTime = session.requestEndTime;
         }
 
         HuaweiTLV tlv = new HuaweiTLV()
                 .put(0x1, (byte) 1)
                 .put(0x2, dictToBytes(dictClass))
                 .put(0x5, startTime)
-                .put(0x6, System.currentTimeMillis())
+                .put(0x6, endTime)
                 .put(0x0d, (byte) 1);
         byte[] data = tlv.serialize();
         if (data == null) {
             LOG.error("Incorrect data");
-            callback.onComplete(false);
+            finishSession(session, false);
             return;
         }
-
 
         ByteBuffer packet = ByteBuffer.allocate(1 + data.length);
         packet.put((byte) 0x1); // type tlv
         packet.put(data);
         packet.flip();
 
-        LOG.info("P2PDataDictionarySyncService send command");
-        currentRequests.put(dictClass, callback);
+        final long requestId;
+        synchronized (syncLock) {
+            if (activeSession != session || session.currentDictClass != dictClass) {
+                return;
+            }
+            requestId = ++session.nextRequestId;
+            session.pendingRequestId = requestId;
+            session.timeout = () -> handleRequestTimeout(session, requestId);
+            handler.postDelayed(session.timeout, REQUEST_TIMEOUT_MS);
+        }
 
-        sendCommand(packet.array(), null);
+        LOG.info("P2PDataDictionarySyncService send command");
+        if (!sendCommand(packet.array(), null)) {
+            LOG.warn("P2PDataDictionarySyncService send failed, waiting for retry");
+        }
+    }
+
+    private void handleRequestTimeout(SyncSession session, long requestId) {
+        synchronized (syncLock) {
+            if (activeSession != session || session.pendingRequestId != requestId) {
+                return;
+            }
+            cancelTimeoutLocked(session);
+            session.pendingRequestId = 0;
+            session.requestAttemptsRemaining--;
+        }
+
+        if (session.requestAttemptsRemaining > 0) {
+            LOG.warn("P2PDataDictionarySyncService request timed out, retrying {}", session.currentDictClass);
+            sendSyncRequest(session, session.currentDictClass);
+        } else {
+            failSession(session, "request timed out");
+        }
+    }
+
+    private void failSession(SyncSession session, String reason) {
+        final DictionarySyncCallback callback;
+        synchronized (syncLock) {
+            if (activeSession != session) {
+                return;
+            }
+            activeSession = null;
+            cancelTimeoutLocked(session);
+            session.currentDictClass = -1;
+            session.pendingRequestId = 0;
+            session.requestAttemptsRemaining = 0;
+            session.classesToSync.clear();
+            callback = session.callback;
+        }
+        LOG.error("P2PDataDictionarySyncService {}", reason);
+        callback.onComplete(false);
+    }
+
+    private void finishSession(SyncSession session, boolean complete) {
+        final DictionarySyncCallback callback;
+        synchronized (syncLock) {
+            if (activeSession != session) {
+                return;
+            }
+            activeSession = null;
+            cancelTimeoutLocked(session);
+            session.currentDictClass = -1;
+            session.pendingRequestId = 0;
+            session.requestAttemptsRemaining = 0;
+            session.classesToSync.clear();
+            callback = session.callback;
+        }
+        callback.onComplete(complete);
+    }
+
+    private void cancelTimeoutLocked(SyncSession session) {
+        if (session.timeout != null) {
+            handler.removeCallbacks(session.timeout);
+            session.timeout = null;
+        }
+    }
+
+    private void clearCurrentClass(SyncSession session, int dictClass) {
+        synchronized (syncLock) {
+            if (activeSession == session && session.currentDictClass == dictClass) {
+                session.currentDictClass = -1;
+            }
+        }
     }
 
     @Override
     public void registered() {
+        serviceAvailable.set(false);
         sendPing((code, data) -> {
             if ((byte) code != (byte) 0xca)
                 return;
@@ -212,6 +374,20 @@ public class HuaweiP2PDataDictionarySyncService extends HuaweiBaseP2PService {
     @Override
     public void unregister() {
         serviceAvailable.set(false);
+        final DictionarySyncCallback callback;
+        synchronized (syncLock) {
+            if (activeSession == null) {
+                return;
+            }
+            callback = activeSession.callback;
+            cancelTimeoutLocked(activeSession);
+            activeSession.currentDictClass = -1;
+            activeSession.pendingRequestId = 0;
+            activeSession.requestAttemptsRemaining = 0;
+            activeSession.classesToSync.clear();
+            activeSession = null;
+        }
+        callback.onComplete(false);
     }
 
     public static class DictData {
@@ -305,84 +481,117 @@ public class HuaweiP2PDataDictionarySyncService extends HuaweiBaseP2PService {
 
     @Override
     public void handleData(byte[] data) {
-        LOG.info("P2PDataDictionarySyncService handleData: {}", data.length);
-        if (data[0] == 1) {
-            DictionarySyncCallback callback = null;
-            try {
-                HuaweiTLV tlv = new HuaweiTLV();
-                tlv.parse(data, 1, data.length - 1);
+        LOG.info("P2PDataDictionarySyncService handleData: {}", data == null ? "null" : data.length);
+        if (data == null || data.length == 0) {
+            failActiveSession("empty response");
+            return;
+        }
+        if (data[0] != 1) {
+            LOG.info("P2PDataDictionarySyncService unsupported data: {}", data[0]);
+            failActiveSession("unsupported response type");
+            return;
+        }
 
-                int operation = tlv.getInteger(0x01);
-                int dictClass = tlv.getInteger(0x02);
+        final SyncSession session;
+        synchronized (syncLock) {
+            session = activeSession;
+            if (session == null) {
+                return;
+            }
+        }
+        try {
+            HuaweiTLV tlv = new HuaweiTLV();
+            tlv.parse(data, 1, data.length - 1);
 
-                if (!currentRequests.containsKey(dictClass)) {
+            int operation = tlv.getInteger(0x01);
+            int dictClass = tlv.getInteger(0x02);
+
+            synchronized (syncLock) {
+                if (activeSession != session || session.currentDictClass != dictClass || session.pendingRequestId == 0) {
+                    LOG.info("P2PDataDictionarySyncService ignoring response for class {}", dictClass);
                     return;
                 }
-                callback = currentRequests.remove(dictClass);
+                cancelTimeoutLocked(session);
+                session.pendingRequestId = 0;
+            }
 
-                if (callback == null) {
-                    return;
-                }
+            if (operation != 1) {
+                LOG.info("P2PDataDictionarySyncService unknown operation: {}", operation);
+                finishSession(session, false);
+                return;
+            }
 
-                if (operation != 1) {
-                    LOG.info("P2PDataDictionarySyncService unknown operation: {}", operation);
-                    return;
-                    //I never see value differ from 1. So I don't know how to interpret others. Just ignore for now
-                    //callback.onComplete(true);
-                }
+            //NOTE: all tags with high bit set should be parsed as container
 
-                //NOTE: all tags with high bit set should be parsed as container
+            List<DictData> result = new ArrayList<>();
 
-                List<DictData> result = new ArrayList<>();
+            long lastTimestamp = 0;
 
-                long lastTimestamp = 0;
-
-                for (HuaweiTLV blockTlv : tlv.getObjects(0x83)) {
-                    for (HuaweiTLV l : blockTlv.getObjects(0x84)) {
-                        //5 - start time, 6 - end time, 0xc - modify time
-                        long startTimestamp = l.getLong(0x5);
-                        long endTimestamp = 0;
-                        long modifyTimestamp = 0;
-                        if (l.contains(0x6))
-                            endTimestamp = l.getLong(0x6);
-                        if (l.contains(0xc))
-                            modifyTimestamp = l.getLong(0xc);
-                        List<DictData.DictDataValue> dataValues = new ArrayList<>();
-                        for (HuaweiTLV l1 : l.getObjects(0x87)) {
-                            for (HuaweiTLV ll : l1.getObjects(0x88)) {
-                                int type = ll.getInteger(0x9);
-                                if (ll.contains(0xa))
-                                    dataValues.add(new DictData.DictDataValue(type, (byte) 0xa, ll.getBytes(0xa)));
-                                if (ll.contains(0xb))
-                                    dataValues.add(new DictData.DictDataValue(type, (byte) 0xb, ll.getBytes(0xb)));
-                            }
+            for (HuaweiTLV blockTlv : tlv.getObjects(0x83)) {
+                for (HuaweiTLV l : blockTlv.getObjects(0x84)) {
+                    //5 - start time, 6 - end time, 0xc - modify time
+                    long startTimestamp = l.getLong(0x5);
+                    long endTimestamp = 0;
+                    long modifyTimestamp = 0;
+                    if (l.contains(0x6))
+                        endTimestamp = l.getLong(0x6);
+                    if (l.contains(0xc))
+                        modifyTimestamp = l.getLong(0xc);
+                    List<DictData.DictDataValue> dataValues = new ArrayList<>();
+                    for (HuaweiTLV l1 : l.getObjects(0x87)) {
+                        for (HuaweiTLV ll : l1.getObjects(0x88)) {
+                            int type = ll.getInteger(0x9);
+                            if (ll.contains(0xa))
+                                dataValues.add(new DictData.DictDataValue(type, (byte) 0xa, ll.getBytes(0xa)));
+                            if (ll.contains(0xb))
+                                dataValues.add(new DictData.DictDataValue(type, (byte) 0xb, ll.getBytes(0xb)));
                         }
-                        result.add(new DictData(dictClass, startTimestamp, endTimestamp, modifyTimestamp, dataValues));
-                        lastTimestamp = Math.max(lastTimestamp, Math.max(endTimestamp, modifyTimestamp));
                     }
-                }
-
-                callback.onData(dictClass, result);
-
-                if (!result.isEmpty()) {
-                    sendSyncRequest(dictClass, lastTimestamp, callback);
-                } else {
-                    if (classesToSync.isEmpty()) {
-                        classesToSync = null;
-                        callback.onComplete(true);
-                    } else {
-                        sendSyncRequest(classesToSync.remove(0), 0, callback);
-                    }
-                }
-            } catch (HuaweiPacket.MissingTagException e) {
-                LOG.error("P2PDataDictionarySyncService parse error", e);
-                if (callback != null) {
-                    callback.onComplete(false);
+                    result.add(new DictData(dictClass, startTimestamp, endTimestamp, modifyTimestamp, dataValues));
+                    lastTimestamp = Math.max(lastTimestamp, Math.max(endTimestamp, modifyTimestamp));
                 }
             }
-        } else {
-            LOG.info("P2PDataDictionarySyncService unsupported data: {}", data[0]);
+
+            synchronized (syncLock) {
+                if (activeSession != session) {
+                    return;
+                }
+            }
+            try {
+                session.callback.onData(dictClass, result);
+            } catch (RuntimeException e) {
+                LOG.error("P2PDataDictionarySyncService data callback failed", e);
+                finishSession(session, false);
+                return;
+            }
+
+            if (!result.isEmpty()) {
+                prepareSyncRequest(session, dictClass, lastTimestamp);
+            } else {
+                clearCurrentClass(session, dictClass);
+                sendNextRequest(session);
+            }
+        } catch (HuaweiPacket.MissingTagException | RuntimeException e) {
+            LOG.error("P2PDataDictionarySyncService parse error", e);
+            finishSession(session, false);
         }
+    }
+
+    private void failActiveSession(String reason) {
+        final DictionarySyncCallback callback;
+        synchronized (syncLock) {
+            if (activeSession == null) {
+                return;
+            }
+            callback = activeSession.callback;
+            cancelTimeoutLocked(activeSession);
+            activeSession.currentDictClass = -1;
+            activeSession.pendingRequestId = 0;
+            activeSession.classesToSync.clear();
+            activeSession = null;
+        }
+        LOG.error("P2PDataDictionarySyncService {}", reason);
+        callback.onComplete(false);
     }
 
     public static HuaweiP2PDataDictionarySyncService getRegisteredInstance(HuaweiP2PManager manager) {

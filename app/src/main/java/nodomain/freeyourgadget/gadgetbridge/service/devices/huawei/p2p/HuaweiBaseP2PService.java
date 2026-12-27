@@ -70,22 +70,27 @@ public abstract class HuaweiBaseP2PService {
         return manager.getNextSequence();
     }
 
-    private void sendP2PCommand(byte cmdId,
-                               String srcPackage,
-                               String dstPackage,
-                               String srcFingerprint,
-                               String dstFingerprint,
-                               byte[] sendData,
-                               HuaweiP2PCallback callback) {
+    private boolean sendP2PCommand(byte cmdId,
+                                   String srcPackage,
+                                   String dstPackage,
+                                   String srcFingerprint,
+                                   String dstFingerprint,
+                                   byte[] sendData,
+                                   HuaweiP2PCallback callback) {
+        final short seq = this.getNextSequence();
         try {
-            short seq = this.getNextSequence();
             SendP2PCommand cmd = new SendP2PCommand(this.manager.getSupportProvider(), cmdId, seq, srcPackage, dstPackage, srcFingerprint, dstFingerprint, sendData, 0);
             if (callback != null) {
                 this.waitPackets.put(seq, callback);
             }
             cmd.doPerform();
+            return true;
         } catch (IOException e) {
+            if (callback != null) {
+                this.waitPackets.remove(seq);
+            }
             LOG.error("Failed to send p2p cmdId: {}", cmdId,  e);
+            return false;
         }
     }
 
@@ -93,8 +98,8 @@ public abstract class HuaweiBaseP2PService {
         sendP2PCommand((byte) 1, this.getPingPackage(), this.getPackage(), null, null, null, callback);
     }
 
-    public void sendCommand(byte[] sendData, HuaweiP2PCallback callback) {
-        sendP2PCommand((byte) 2, this.getModule(), this.getPackage(), this.getLocalFingerprint(), this.getFingerprint(), sendData, callback);
+    public boolean sendCommand(byte[] sendData, HuaweiP2PCallback callback) {
+        return sendP2PCommand((byte) 2, this.getModule(), this.getPackage(), this.getLocalFingerprint(), this.getFingerprint(), sendData, callback);
     }
     public void sendGetVersion(HuaweiP2PCallback callback) {
         if(manager.getSupportProvider().getDeviceState().supportsP2PGetAppVersion()) {
