@@ -18,6 +18,7 @@ package nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets;
 
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiPacket;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiTLV;
+import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -64,20 +65,18 @@ public class TestAlarms {
         Field tlvField = HuaweiPacket.class.getDeclaredField("tlv");
         tlvField.setAccessible(true);
 
-        Field alarmField = Alarms.EventAlarmsRequest.class.getDeclaredField("alarms");
-        alarmField.setAccessible(true);
-
-        HuaweiTLV expectedAlarmsTlv = new HuaweiTLV();
-
         Alarms.EventAlarmsRequest request = new Alarms.EventAlarmsRequest(paramsProvider);
+        request.setTimestampMillis(0L);
 
-        expectedAlarmsTlv.put(0x82, new HuaweiTLV()
+        HuaweiTLV expectedSlot1 = new HuaweiTLV()
                 .put(0x03, (byte) 1)
                 .put(0x04, true)
                 .put(0x05, (short) 0x1337)
                 .put(0x06, (byte) 0)
                 .put(0x07, "Alarm1")
-        );
+                .put(0x08, false)
+                .put(0x09, 0L)
+                .put(0x0A, 0L);
 
         request.addEventAlarm(
                 new Alarms.EventAlarm(
@@ -92,18 +91,6 @@ public class TestAlarms {
 
         Assert.assertEquals(0x08, request.serviceId);
         Assert.assertEquals(0x01, request.commandId);
-        // TODO: check count in request
-        Assert.assertEquals(expectedAlarmsTlv, alarmField.get(request));
-
-        // A serialize will change the tlv, so we cannot test it here
-
-        expectedAlarmsTlv.put(0x82,new HuaweiTLV()
-                .put(0x03, (byte) 2)
-                .put(0x04, false)
-                .put(0x05, (short) 0xCAFE)
-                .put(0x06, (byte) 1)
-                .put(0x07, "Alarm2")
-        );
 
         request.addEventAlarm(
                 new Alarms.EventAlarm(
@@ -116,15 +103,136 @@ public class TestAlarms {
                 )
         );
 
-        Assert.assertEquals(expectedAlarmsTlv, alarmField.get(request));
-
-        HuaweiTLV expectedTlv = new HuaweiTLV().put(0x81, expectedAlarmsTlv);
+        HuaweiTLV expectedSlots = new HuaweiTLV()
+                .put(0x82, expectedSlot1)
+                .put(0x82, new HuaweiTLV().put(0x03, (byte) 2))
+                .put(0x82, new HuaweiTLV().put(0x03, (byte) 3))
+                .put(0x82, new HuaweiTLV().put(0x03, (byte) 4))
+                .put(0x82, new HuaweiTLV().put(0x03, (byte) 5));
+        HuaweiTLV expectedTlv = new HuaweiTLV().put(0x81, expectedSlots);
 
         // Different order for better assertion messages in case of failure
         List<byte[]> listOut = request.serialize();
         Assert.assertEquals(1, listOut.size());
-        Assert.assertEquals(expectedAlarmsTlv, alarmField.get(request));
         Assert.assertEquals(expectedTlv, tlvField.get(request));
+    }
+
+    @Test
+    public void testEventAlarmsRequestMatchesHuaweiHealthSample() throws HuaweiPacket.CryptoException {
+        String expectedTlvHex = "813E82280301010401010502011D06010007024742080100090800000000000000000A0800000000000000008203030102820303010382030301048203030105";
+
+        Alarms.EventAlarmsRequest request = new Alarms.EventAlarmsRequest(paramsProvider);
+        request.setTimestampMillis(0L);
+        request.addEventAlarm(new Alarms.EventAlarm(
+                (byte) 1,
+                true,
+                (byte) 1,
+                (byte) 0x1D,
+                (byte) 0,
+                "GB"
+        ));
+
+        request.serialize();
+        Assert.assertEquals(expectedTlvHex, StringUtils.bytesToHex(request.getTlv().serialize()).toUpperCase());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testEventAlarmsRequestRejectsSlotSix() {
+        Alarms.EventAlarmsRequest request = new Alarms.EventAlarmsRequest(paramsProvider);
+        for (int index = 1; index <= Alarms.EventAlarm.SLOT_COUNT + 1; index++) {
+            request.addEventAlarm(new Alarms.EventAlarm(
+                    (byte) index,
+                    false,
+                    (byte) 0,
+                    (byte) 0,
+                    (byte) 0,
+                    ""
+            ));
+        }
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testEventAlarmsRequestRejectsSlotZero() {
+        Alarms.EventAlarmsRequest request = new Alarms.EventAlarmsRequest(paramsProvider);
+        request.addEventAlarm(new Alarms.EventAlarm(
+                (byte) 0,
+                true,
+                (byte) 6,
+                (byte) 30,
+                (byte) 0,
+                "Invalid"
+        ));
+    }
+
+    @Test
+    public void testEventAlarmsListResponseParsesMillisecondTimestamps() throws HuaweiPacket.ParseException {
+        final byte[] payload = StringUtils.hexToBytes(
+                "82280301010401010502011D060100070247420801000908000001A2C4A1AEF40A08000001A2C4A1AEF4"
+        );
+        final HuaweiTLV tlv = new HuaweiTLV().put(0x81, new HuaweiTLV().put(0x80, payload));
+
+        final Alarms.EventAlarmsList.Response response = new Alarms.EventAlarmsList.Response(paramsProvider);
+        response.setTlv(tlv);
+        response.parseTlv();
+
+        Assert.assertEquals(1, response.eventAlarms.size());
+        final Alarms.EventAlarm alarm = response.eventAlarms.get(0);
+        Assert.assertEquals(1, alarm.index);
+        Assert.assertTrue(alarm.status);
+        Assert.assertEquals(1, alarm.startHour);
+        Assert.assertEquals(0x1D, alarm.startMinute);
+        Assert.assertEquals("GB", alarm.name);
+        Assert.assertEquals(1798595260148L, alarm.createTimestamp);
+        Assert.assertEquals(1798595260148L, alarm.modifiedTimestamp);
+    }
+
+    @Test
+    public void testSetEventAlarmsResponseParsesResultCode() throws HuaweiPacket.ParseException {
+        final Alarms.SetEventAlarmsResponse success = new Alarms.SetEventAlarmsResponse(paramsProvider);
+        success.setTlv(new HuaweiTLV().put(0x7F, 100000));
+        success.parseTlv();
+        Assert.assertEquals(100000, success.resultCode);
+        Assert.assertTrue(success.success);
+
+        final Alarms.SetEventAlarmsResponse failure = new Alarms.SetEventAlarmsResponse(paramsProvider);
+        failure.setTlv(new HuaweiTLV().put(0x7F, 100001));
+        failure.parseTlv();
+        Assert.assertEquals(100001, failure.resultCode);
+        Assert.assertFalse(failure.success);
+    }
+
+    @Test
+    public void testSetSmartAlarmResponseParsesResultCode() throws HuaweiPacket.ParseException {
+        final Alarms.SetSmartAlarmResponse success = new Alarms.SetSmartAlarmResponse(paramsProvider);
+        success.setTlv(new HuaweiTLV().put(0x7F, 100000));
+        success.parseTlv();
+        Assert.assertEquals(100000, success.resultCode);
+        Assert.assertTrue(success.success);
+
+        final Alarms.SetSmartAlarmResponse failure = new Alarms.SetSmartAlarmResponse(paramsProvider);
+        failure.setTlv(new HuaweiTLV().put(0x7F, 100001));
+        failure.parseTlv();
+        Assert.assertEquals(100001, failure.resultCode);
+        Assert.assertFalse(failure.success);
+    }
+
+    @Test
+    public void testEventAlarmsRequestUsesMillisecondTimestamps() throws HuaweiPacket.CryptoException {
+        Alarms.EventAlarmsRequest request = new Alarms.EventAlarmsRequest(paramsProvider);
+        request.setTimestampMillis(1798595260148L);
+        request.addEventAlarm(new Alarms.EventAlarm(
+                (byte) 1,
+                true,
+                (byte) 1,
+                (byte) 0x1D,
+                (byte) 0,
+                "GB"
+        ));
+
+        request.serialize();
+        String expectedTlvHex = "813E82280301010401010502011D060100070247420801000908000001A2C4A1AEF40A08000001A2C4A1AEF4" +
+                "8203030102820303010382030301048203030105";
+        Assert.assertEquals(expectedTlvHex, StringUtils.bytesToHex(request.getTlv().serialize()).toUpperCase());
     }
 
     @Test

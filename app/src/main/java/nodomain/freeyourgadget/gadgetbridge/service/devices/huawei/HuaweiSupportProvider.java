@@ -1101,7 +1101,7 @@ public class HuaweiSupportProvider {
 
 
             // Setup the alarms if necessary
-            if (!getDeviceState().supportsChangingAlarm() && firstConnection)
+            if (firstConnection)
                 initializeAlarms();
 
             RequestCallback allowFailFinalize = new RequestCallback() {
@@ -1285,6 +1285,9 @@ public class HuaweiSupportProvider {
     }
 
     public void saveAlarms(Alarm[] alarms) {
+        if (getDeviceState().supportsChangingAlarm()) {
+            return;
+        }
         try (DBHandler db = GBApplication.acquireDB()) {
             DaoSession daoSession = db.getDaoSession();
             Device device = DBHelper.getDevice(gbDevice, daoSession);
@@ -1942,17 +1945,20 @@ public class HuaweiSupportProvider {
 
         AlarmsRequest smartAlarmReq = new AlarmsRequest(this, true);
         AlarmsRequest eventAlarmReq = new AlarmsRequest(this, false);
+        boolean hasSmartAlarm = false;
         for (nodomain.freeyourgadget.gadgetbridge.model.Alarm alarm : alarms) {
             if (alarm.getPosition() == 0 && smartAlarmEnabled) {
                 smartAlarmReq.buildSmartAlarm(alarm);
+                hasSmartAlarm = true;
             } else {
                 eventAlarmReq.addEventAlarm(alarm, !smartAlarmEnabled);
             }
         }
         try {
-            if (smartAlarmEnabled)
+            if (hasSmartAlarm)
                 smartAlarmReq.doPerform();
-            eventAlarmReq.doPerform();
+            if (getDeviceState().supportsEventAlarm())
+                eventAlarmReq.doPerform();
         } catch (IOException e) {
             GB.toast(context, "Failed to configure alarms", Toast.LENGTH_SHORT, GB.ERROR, e);
             LOG.error("Failed to configure alarms", e);

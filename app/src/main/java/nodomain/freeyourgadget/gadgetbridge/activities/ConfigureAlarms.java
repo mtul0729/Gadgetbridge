@@ -52,10 +52,10 @@ import nodomain.freeyourgadget.gadgetbridge.util.AlarmUtils;
 public class ConfigureAlarms extends AbstractGBActivity {
     private static final int REQ_CONFIGURE_ALARM = 1;
     private static final String PREF_SHOW_UNUSED_ALARMS = "alarms_show_unused";
+    public static final String ACTION_APPLY_ALARMS = "nodomain.freeyourgadget.gadgetbridge.APPLY_ALARMS";
 
     private GBAlarmListAdapter mGBAlarmListAdapter;
     private FloatingActionButton fab;
-    private boolean avoidSendAlarmsToDevice;
     private GBDevice gbDevice;
     private ArrayList<Alarm> fullAlarmList;
 
@@ -67,6 +67,7 @@ public class ConfigureAlarms extends AbstractGBActivity {
 
         IntentFilter filterLocal = new IntentFilter();
         filterLocal.addAction(DeviceService.ACTION_SAVE_ALARMS);
+        filterLocal.addAction(ACTION_APPLY_ALARMS);
         LocalBroadcastManager.getInstance(this).registerReceiver(mReceiver, filterLocal);
 
         gbDevice = getIntent().getParcelableExtra(GBDevice.EXTRA_DEVICE);
@@ -86,9 +87,6 @@ public class ConfigureAlarms extends AbstractGBActivity {
 
     @Override
     protected void onPause() {
-        if (!avoidSendAlarmsToDevice && gbDevice.isInitialized()) {
-            sendAlarmsToDevice();
-        }
         super.onPause();
     }
 
@@ -96,7 +94,6 @@ public class ConfigureAlarms extends AbstractGBActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_CONFIGURE_ALARM) {
-            avoidSendAlarmsToDevice = false;
             updateAlarmsFromDB();
         }
     }
@@ -133,6 +130,11 @@ public class ConfigureAlarms extends AbstractGBActivity {
 
         mGBAlarmListAdapter.setAlarmList(visibleAlarms);
         mGBAlarmListAdapter.notifyDataSetChanged();
+    }
+
+    public void applyAlarms() {
+        updateAlarmsFromDB();
+        sendAlarmsToDevice();
     }
 
     /**
@@ -188,7 +190,6 @@ public class ConfigureAlarms extends AbstractGBActivity {
     }
 
     public void configureAlarm(Alarm alarm) {
-        avoidSendAlarmsToDevice = true;
         Intent startIntent = new Intent(getApplicationContext(), AlarmDetails.class);
         startIntent.putExtra(Alarm.EXTRA_ALARM, alarm);
         startIntent.putExtra(GBDevice.EXTRA_DEVICE, getGbDevice());
@@ -200,6 +201,9 @@ public class ConfigureAlarms extends AbstractGBActivity {
     }
 
     private void sendAlarmsToDevice() {
+        if (!gbDevice.isInitialized()) {
+            return;
+        }
         // We always send the full alarm list to the device support classes, including all unused alarms,
         // since a lot of old code assumes that all alarm slots are always present. The old UI used to
         // enforce that all slots were always visible, and it was only possible to disable them.
@@ -214,6 +218,10 @@ public class ConfigureAlarms extends AbstractGBActivity {
             switch (action) {
                 case DeviceService.ACTION_SAVE_ALARMS: {
                     updateAlarmsFromDB();
+                    break;
+                }
+                case ACTION_APPLY_ALARMS: {
+                    applyAlarms();
                     break;
                 }
             }

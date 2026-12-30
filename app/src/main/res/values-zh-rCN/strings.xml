@@ -235,7 +235,7 @@
     <string name="control_center_cancel_to_stop_vibration">取消以停止振动。</string>
     <string name="title_activity_set_alarm">设置闹钟</string>
     <string name="controlcenter_start_configure_alarms">设置闹钟</string>
-    <string name="title_activity_alarm_details">闹钟列表</string>
+    <string name="title_activity_alarm_details">编辑闹钟</string>
     <string name="alarm_sun_short">周日</string>
     <string name="alarm_mon_short">周一</string>
     <string name="alarm_tue_short">周二</string>
@@ -2381,7 +2381,7 @@
     <string name="notification_channel_connection_status_name">连接状态</string>
     <string name="prefs_active_noise_cancelling_light">轻度主动降噪</string>
     <string name="prefs_active_noise_cancelling_transparency">通透度</string>
-    <string name="huawei_alarm_smart_description">不要取消选中智能唤醒复选框。</string>
+    <string name="huawei_alarm_smart_description">智能唤醒闹钟（通过手环提前唤醒）。</string>
     <string name="huawei_trusleep_summary">实时监控您的睡眠质量。</string>
     <string name="pref_enable_call_accept">启用接听电话</string>
     <string name="pref_enable_call_accept_summary">启用从设备接受电话</string>
@@ -2397,7 +2397,7 @@
     <string name="manual">手动</string>
     <string name="dnd_all_day">全天</string>
     <string name="prefs_workmode">工作模式</string>
-    <string name="huawei_alarm_event_description">不要选中智能唤醒复选框。</string>
+    <string name="huawei_alarm_event_description">普通闹钟（不启用智能唤醒）。</string>
     <string name="huawei_trusleep_title">华为 TruSleep™</string>
     <string name="huawei_trusleep_summary_light">改善睡眠监测</string>
     <string name="pref_enable_call_reject">启用拒绝来电</string>

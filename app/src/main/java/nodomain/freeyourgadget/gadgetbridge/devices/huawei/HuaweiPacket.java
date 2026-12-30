@@ -549,6 +549,10 @@ public class HuaweiPacket {
                 }
             case Alarms.id:
                 switch (this.commandId) {
+                    case Alarms.EventAlarmsRequest.id:
+                        return new Alarms.SetEventAlarmsResponse(paramsProvider).fromPacket(this);
+                    case Alarms.SmartAlarmRequest.id:
+                        return new Alarms.SetSmartAlarmResponse(paramsProvider).fromPacket(this);
                     case Alarms.EventAlarmsList.id:
                         return new Alarms.EventAlarmsList.Response(paramsProvider).fromPacket(this);
                     case Alarms.SmartAlarmList.id:

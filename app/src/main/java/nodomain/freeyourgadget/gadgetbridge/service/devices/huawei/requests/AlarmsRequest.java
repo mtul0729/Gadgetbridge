@@ -19,6 +19,8 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.requests;
 import static nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Alarms.EventAlarmsRequest;
 import static nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Alarms.SmartAlarmRequest;
 
+import android.widget.Toast;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +30,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.huawei.HuaweiPacket;
 import nodomain.freeyourgadget.gadgetbridge.devices.huawei.packets.Alarms;
 import nodomain.freeyourgadget.gadgetbridge.model.Alarm;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huawei.HuaweiSupportProvider;
+import nodomain.freeyourgadget.gadgetbridge.util.GB;
 
 public class AlarmsRequest extends Request {
     private static final Logger LOG = LoggerFactory.getLogger(AlarmsRequest.class);
@@ -39,8 +42,10 @@ public class AlarmsRequest extends Request {
         super(support);
         this.serviceId = Alarms.id;
         this.commandId = smart ? SmartAlarmRequest.id : EventAlarmsRequest.id;
-        if (!smart)
+        if (!smart) {
             eventAlarmsRequest = new EventAlarmsRequest(support.getParamsProvider());
+            eventAlarmsRequest.setTimestampMillis(System.currentTimeMillis());
+        }
     }
 
     public void addEventAlarm(Alarm alarm, boolean increasePosition) {
@@ -89,7 +94,25 @@ public class AlarmsRequest extends Request {
     }
 
     @Override
-    protected void processResponse() {
-        LOG.debug("handle Alarm");
+    protected void processResponse() throws ResponseParseException {
+        if (eventAlarmsRequest != null) {
+            if (!(receivedPacket instanceof Alarms.SetEventAlarmsResponse))
+                throw new ResponseTypeMismatchException(receivedPacket, Alarms.SetEventAlarmsResponse.class);
+            final Alarms.SetEventAlarmsResponse response = (Alarms.SetEventAlarmsResponse) receivedPacket;
+            LOG.info("Set event alarms response: resultCode={}", response.resultCode);
+            if (!response.success) {
+                GB.toast(getContext(), "Failed to set event alarms (code " + response.resultCode + ")", Toast.LENGTH_SHORT, GB.ERROR);
+                throw new ResponseParseException("Set event alarms failed with code " + response.resultCode);
+            }
+        } else if (smartAlarmRequest != null) {
+            if (!(receivedPacket instanceof Alarms.SetSmartAlarmResponse))
+                throw new ResponseTypeMismatchException(receivedPacket, Alarms.SetSmartAlarmResponse.class);
+            final Alarms.SetSmartAlarmResponse response = (Alarms.SetSmartAlarmResponse) receivedPacket;
+            LOG.info("Set smart alarm response: resultCode={}", response.resultCode);
+            if (!response.success) {
+                GB.toast(getContext(), "Failed to set smart alarm (code " + response.resultCode + ")", Toast.LENGTH_SHORT, GB.ERROR);
+                throw new ResponseParseException("Set smart alarm failed with code " + response.resultCode);
+            }
+        }
     }
 }

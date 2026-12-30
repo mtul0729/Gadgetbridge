@@ -109,6 +109,7 @@ public class GBAlarmListAdapter extends RecyclerView.Adapter<GBAlarmListAdapter.
                 } else {
                     holder.container.setAlpha(alarm.getUnused() ? 0.5f : 1.0f);
                 }
+                ((ConfigureAlarms) mContext).applyAlarms();
             }
         });
 
@@ -128,6 +129,7 @@ public class GBAlarmListAdapter extends RecyclerView.Adapter<GBAlarmListAdapter.
                 // entirely, or turn into a dimmed empty slot, depending on the current
                 // "show unused alarms" setting.
                 ((ConfigureAlarms) mContext).updateAlarmsFromDB();
+                ((ConfigureAlarms) mContext).applyAlarms();
             }
         });
 

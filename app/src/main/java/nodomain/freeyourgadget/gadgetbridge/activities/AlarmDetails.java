@@ -21,6 +21,7 @@ package nodomain.freeyourgadget.gadgetbridge.activities;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.format.DateFormat;
+import android.content.Intent;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +30,7 @@ import android.widget.ArrayAdapter;
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.TooltipCompat;
 import androidx.fragment.app.Fragment;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.google.android.material.chip.Chip;
 import com.google.android.material.timepicker.MaterialTimePicker;
@@ -239,7 +241,18 @@ public class AlarmDetails extends AbstractGBActivity {
     private static void setDayOfWeekLabel(final Chip chip, final DayOfWeek dayOfWeek) {
         final Locale locale = Locale.getDefault();
         final String fullName = dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, locale);
-        chip.setText(dayOfWeek.getDisplayName(TextStyle.NARROW_STANDALONE, locale));
+        final int shortLabel;
+        switch (dayOfWeek) {
+            case MONDAY: shortLabel = R.string.alarm_mon_short; break;
+            case TUESDAY: shortLabel = R.string.alarm_tue_short; break;
+            case WEDNESDAY: shortLabel = R.string.alarm_wed_short; break;
+            case THURSDAY: shortLabel = R.string.alarm_thu_short; break;
+            case FRIDAY: shortLabel = R.string.alarm_fri_short; break;
+            case SATURDAY: shortLabel = R.string.alarm_sat_short; break;
+            case SUNDAY: shortLabel = R.string.alarm_sun_short; break;
+            default: shortLabel = R.string.alarm_sun_short; break;
+        }
+        chip.setText(shortLabel);
         chip.setContentDescription(fullName);
         TooltipCompat.setTooltipText(chip, fullName);
     }
@@ -375,6 +388,7 @@ public class AlarmDetails extends AbstractGBActivity {
     @Override
     protected void onPause() {
         updateAlarm();
+        LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ConfigureAlarms.ACTION_APPLY_ALARMS));
         super.onPause();
     }
 }
