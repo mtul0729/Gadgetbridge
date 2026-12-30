@@ -21,11 +21,14 @@
       android-composition = pkgs.androidenv.composeAndroidPackages {
         cmdLineToolsVersion = "latest";
         platformVersions = [ "37.2" ];
-        buildToolsVersions = [ "37.0.0" ];
+        buildToolsVersions = [ "37.0.0" "36.0.0" ];
         includeEmulator = false;
         includeNDK = false;
         includeSources = false;
         includeSystemImages = false;
+      };
+      better-adb-sync = pkgs.better-adb-sync.overrideAttrs {
+        dontCheckPythonMetadata = true;
       };
 
     in
@@ -35,7 +38,7 @@
           buildInputs = with pkgs; [
             jdk21
             android-composition.androidsdk
-            adb-sync
+            better-adb-sync
             scrcpy
           ];
 
@@ -56,11 +59,11 @@
               exit 1
             fi
             export PATH=$PATH:$ANDROID_SDK_ROOT/platform-tools
-            export PATH=$PATH:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin
+            export PATH=$PATH:$(ls -d $ANDROID_SDK_ROOT/cmdline-tools/*/bin | sort -V | tail -1)
             export PATH=$PATH:$ANDROID_SDK_ROOT/build-tools/$LATEST_BUILD_TOOLS
 
             # Gradle configuration
-            export GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_SDK_ROOT/build-tools/$LATEST_BUILD_TOOLS/aapt2"
+            export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=$ANDROID_SDK_ROOT/build-tools/$LATEST_BUILD_TOOLS/aapt2"
 
             echo "Java version: $(java -version 2>&1 | head -n1)"
 
